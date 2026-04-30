@@ -1,0 +1,1096 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ArtTag — MP3 Artwork Embedder</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:ital,wght@0,300;0,400;0,500;1,300&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet" />
+<script src="https://cdn.jsdelivr.net/npm/browser-id3-writer@4.4.0/dist/browser-id3-writer.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg:        #080b0f;
+  --surface:   #0f1318;
+  --panel:     #141920;
+  --card:      #111720;
+  --border:    rgba(255,255,255,0.07);
+  --border-hi: rgba(255,255,255,0.13);
+  --text:      #e8edf3;
+  --muted:     #4e5d70;
+  --muted2:    #7a8a9e;
+  --accent:    #00e5ff;
+  --accent2:   #7b61ff;
+  --success:   #00e096;
+  --error:     #ff4757;
+  --warn:      #ffa502;
+  --glow-c:    0 0 40px rgba(0,229,255,0.10);
+  --radius:    14px;
+  --radius-sm: 8px;
+  --radius-xs: 5px;
+}
+
+html { scroll-behavior: smooth; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'DM Mono', monospace;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 36px 20px 100px;
+  overflow-x: hidden;
+}
+
+body::before {
+  content: '';
+  position: fixed;
+  top: -180px; left: 50%;
+  transform: translateX(-50%);
+  width: 800px; height: 420px;
+  background:
+    radial-gradient(ellipse at 38% 50%, rgba(0,229,255,0.055) 0%, transparent 60%),
+    radial-gradient(ellipse at 68% 50%, rgba(123,97,255,0.05) 0%, transparent 60%);
+  pointer-events: none; z-index: 0;
+}
+
+/* ── Header ── */
+header {
+  text-align: center;
+  margin-bottom: 44px;
+  position: relative; z-index: 1;
+  animation: fadeUp 0.55s cubic-bezier(0.34,1.56,0.64,1) both;
+}
+.logo-row {
+  display: inline-flex; align-items: center; gap: 11px;
+  margin-bottom: 14px;
+}
+.logo-icon {
+  width: 38px; height: 38px;
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  border-radius: 11px;
+  display: flex; align-items: center; justify-content: center;
+}
+.logo-icon svg { width: 20px; height: 20px; }
+h1 {
+  font-family: 'Syne', sans-serif;
+  font-size: clamp(1.9rem, 5vw, 2.8rem);
+  font-weight: 800; letter-spacing: -0.03em;
+  background: linear-gradient(130deg, #fff 20%, var(--accent) 80%);
+  -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+.tagline {
+  color: var(--muted2); font-size: 0.75rem;
+  letter-spacing: 0.13em; text-transform: uppercase; margin-top: 5px;
+}
+
+/* ── Workspace ── */
+.workspace {
+  width: 100%; max-width: 900px;
+  position: relative; z-index: 1;
+  display: flex; flex-direction: column; gap: 18px;
+}
+.workspace > * {
+  animation: fadeUp 0.45s cubic-bezier(0.34,1.56,0.64,1) both;
+}
+.workspace > *:nth-child(1) { animation-delay: 0.08s; }
+.workspace > *:nth-child(2) { animation-delay: 0.16s; }
+.workspace > *:nth-child(3) { animation-delay: 0.24s; }
+.workspace > *:nth-child(4) { animation-delay: 0.32s; }
+.workspace > *:nth-child(5) { animation-delay: 0.40s; }
+
+/* ── Mode Tabs ── */
+.mode-tabs {
+  display: flex; gap: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 5px;
+}
+.tab-btn {
+  flex: 1; padding: 10px 16px;
+  background: transparent; border: none;
+  border-radius: 10px; cursor: pointer;
+  font-family: 'Syne', sans-serif; font-size: 0.82rem; font-weight: 700;
+  letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--muted2); transition: all 0.2s;
+  display: flex; align-items: center; justify-content: center; gap: 7px;
+}
+.tab-btn svg { width: 14px; height: 14px; }
+.tab-btn:hover { color: var(--text); }
+.tab-btn.active {
+  background: var(--panel);
+  color: var(--accent);
+  box-shadow: 0 0 18px rgba(0,229,255,0.08);
+}
+
+/* ── Drop Row ── */
+.drop-row {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 16px;
+}
+@media (max-width: 580px) { .drop-row { grid-template-columns: 1fr; } }
+
+/* ── Drop Zone ── */
+.drop-zone {
+  background: var(--surface);
+  border: 1.5px dashed var(--border-hi);
+  border-radius: var(--radius);
+  padding: 32px 20px;
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  gap: 10px; cursor: pointer;
+  transition: border-color 0.2s, background 0.2s, box-shadow 0.2s;
+  position: relative; overflow: hidden;
+  min-height: 170px; text-align: center; user-select: none;
+}
+.drop-zone:hover, .drop-zone.drag-over {
+  border-color: var(--accent);
+  background: rgba(0,229,255,0.03);
+  box-shadow: var(--glow-c);
+}
+.drop-zone.loaded {
+  border-style: solid; border-color: var(--success);
+  box-shadow: 0 0 28px rgba(0,224,150,0.09);
+}
+.drop-zone.error-state { border-color: var(--error); }
+.drop-zone input[type="file"] {
+  position: absolute; inset: 0; opacity: 0;
+  cursor: pointer; width: 100%; height: 100%;
+}
+.dz-icon {
+  width: 42px; height: 42px; border-radius: 50%;
+  background: rgba(255,255,255,0.05);
+  display: flex; align-items: center; justify-content: center;
+  transition: background 0.2s, transform 0.2s; flex-shrink: 0;
+}
+.drop-zone:hover .dz-icon, .drop-zone.drag-over .dz-icon {
+  background: rgba(0,229,255,0.1); transform: scale(1.08);
+}
+.drop-zone.loaded .dz-icon { background: rgba(0,224,150,0.1); }
+.dz-icon svg { width: 20px; height: 20px; }
+.dz-label {
+  font-family: 'Syne', sans-serif; font-size: 0.88rem; font-weight: 700;
+}
+.dz-hint { font-size: 0.7rem; color: var(--muted2); letter-spacing: 0.05em; }
+.dz-status {
+  font-size: 0.7rem; letter-spacing: 0.04em;
+  display: flex; align-items: center; gap: 5px; margin-top: 2px;
+}
+.dz-status.ok   { color: var(--success); }
+.dz-status.err  { color: var(--error); }
+.dz-status.info { color: var(--accent); }
+.dz-status.hidden { display: none; }
+.status-dot {
+  width: 5px; height: 5px; border-radius: 50%;
+  background: currentColor; flex-shrink: 0;
+}
+.art-thumb {
+  width: 72px; height: 72px; border-radius: 8px;
+  object-fit: cover; box-shadow: 0 4px 18px rgba(0,0,0,0.45);
+  display: none; flex-shrink: 0;
+}
+
+/* ── Status bar ── */
+.status-bar {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 11px 16px; font-size: 0.73rem;
+  letter-spacing: 0.04em; color: var(--muted2);
+  display: flex; align-items: center; gap: 8px; min-height: 42px;
+  transition: color 0.2s, border-color 0.2s;
+}
+.status-bar.ok   { color: var(--success); border-color: rgba(0,224,150,0.22); }
+.status-bar.err  { color: var(--error);   border-color: rgba(255,71,87,0.22); }
+.status-bar.warn { color: var(--warn);    border-color: rgba(255,165,2,0.22); }
+.status-bar.info { color: var(--accent);  border-color: rgba(0,229,255,0.18); }
+.status-bar svg  { width: 14px; height: 14px; flex-shrink: 0; }
+
+/* ── Panel ── */
+.panel {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); overflow: hidden;
+}
+.panel-header {
+  padding: 12px 18px; border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; gap: 8px;
+}
+.panel-title {
+  font-family: 'Syne', sans-serif; font-size: 0.78rem; font-weight: 700;
+  text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted2);
+}
+.panel-badge {
+  margin-left: auto; padding: 2px 9px;
+  border-radius: 20px; font-size: 0.67rem; font-weight: 700;
+  letter-spacing: 0.06em; text-transform: uppercase;
+}
+.badge-green { background: rgba(0,224,150,0.12); color: var(--success); }
+.badge-cyan  { background: rgba(0,229,255,0.10); color: var(--accent); }
+.badge-muted { background: rgba(255,255,255,0.06); color: var(--muted2); }
+
+/* ── Single Preview ── */
+.single-preview { display: none; }
+
+.preview-inner {
+  padding: 22px; display: flex; align-items: center; gap: 20px;
+}
+@media (max-width: 480px) { .preview-inner { flex-direction: column; } }
+.preview-art {
+  width: 110px; height: 110px; border-radius: 10px;
+  object-fit: cover; flex-shrink: 0;
+  box-shadow: 0 8px 28px rgba(0,0,0,0.5);
+}
+.preview-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.preview-filename {
+  font-family: 'Syne', sans-serif; font-size: 0.95rem; font-weight: 700;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.preview-sub { font-size: 0.7rem; color: var(--muted2); letter-spacing: 0.04em; }
+
+.rename-row {
+  display: flex; align-items: center; gap: 7px; margin-top: 4px;
+}
+.rename-label { font-size: 0.68rem; color: var(--muted); white-space: nowrap; }
+.rename-input {
+  flex: 1; background: var(--card); border: 1px solid var(--border-hi);
+  border-radius: var(--radius-xs); padding: 6px 10px;
+  color: var(--text); font-family: 'DM Mono', monospace; font-size: 0.78rem;
+  outline: none; transition: border-color 0.2s; min-width: 0;
+}
+.rename-input:focus { border-color: var(--accent); }
+.ext-label { font-size: 0.75rem; color: var(--muted2); white-space: nowrap; }
+
+audio {
+  width: 100%; height: 34px; margin-top: 6px;
+  accent-color: var(--accent);
+}
+
+/* ── Batch Track List ── */
+.batch-empty {
+  padding: 48px 20px; text-align: center;
+  display: none; flex-direction: column; align-items: center; gap: 10px;
+}
+.batch-empty.show { display: flex; }
+.batch-empty svg { width: 28px; height: 28px; color: var(--muted); }
+.batch-empty p { font-size: 0.78rem; color: var(--muted2); }
+
+.track-list { padding: 0; }
+
+.track-item {
+  display: grid;
+  grid-template-columns: 34px 1fr auto auto;
+  align-items: center; gap: 12px;
+  padding: 11px 18px;
+  border-bottom: 1px solid var(--border);
+  transition: background 0.15s;
+  animation: fadeIn 0.22s ease both;
+}
+.track-item:last-child { border-bottom: none; }
+.track-item:hover { background: rgba(255,255,255,0.018); }
+
+.track-num {
+  font-size: 0.67rem; color: var(--muted);
+  font-weight: 500; text-align: right;
+}
+
+.track-info { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+
+.track-rename-row {
+  display: flex; align-items: center; gap: 6px;
+}
+.track-rename-input {
+  flex: 1; background: var(--card);
+  border: 1px solid var(--border-hi);
+  border-radius: var(--radius-xs);
+  padding: 5px 9px; color: var(--text);
+  font-family: 'DM Mono', monospace; font-size: 0.76rem;
+  outline: none; transition: border-color 0.18s; min-width: 0;
+}
+.track-rename-input:focus { border-color: var(--accent); }
+.track-ext { font-size: 0.7rem; color: var(--muted2); white-space: nowrap; }
+.track-orig {
+  font-size: 0.63rem; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+.track-status-pill {
+  padding: 3px 9px; border-radius: 20px;
+  font-size: 0.63rem; font-weight: 700;
+  letter-spacing: 0.06em; text-transform: uppercase;
+  white-space: nowrap;
+}
+.pill-pending { background: rgba(255,255,255,0.06); color: var(--muted2); }
+.pill-working { background: rgba(0,229,255,0.10);   color: var(--accent); }
+.pill-done    { background: rgba(0,224,150,0.12);   color: var(--success); }
+.pill-error   { background: rgba(255,71,87,0.12);   color: var(--error); }
+
+.track-actions { display: flex; align-items: center; gap: 5px; }
+
+.icon-btn {
+  width: 30px; height: 30px; border-radius: var(--radius-xs);
+  background: rgba(255,255,255,0.05); border: 1px solid var(--border-hi);
+  cursor: pointer; display: flex; align-items: center; justify-content: center;
+  transition: background 0.18s, border-color 0.18s, color 0.18s;
+  color: var(--muted2); flex-shrink: 0;
+}
+.icon-btn svg { width: 13px; height: 13px; }
+.icon-btn:hover:not(:disabled) { background: rgba(0,229,255,0.1); border-color: var(--accent); color: var(--accent); }
+.icon-btn.remove:hover:not(:disabled) { background: rgba(255,71,87,0.1); border-color: var(--error); color: var(--error); }
+.icon-btn:disabled { opacity: 0.3; cursor: not-allowed; pointer-events: none; }
+.icon-btn.done-state { background: rgba(0,224,150,0.1); border-color: var(--success); color: var(--success); }
+
+/* ── Action Bar ── */
+.action-bar {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 16px 20px;
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+}
+
+.progress-wrap {
+  flex: 1; min-width: 140px;
+  display: flex; flex-direction: column; gap: 5px;
+}
+.progress-label { font-size: 0.67rem; color: var(--muted2); letter-spacing: 0.05em; }
+.progress-bar {
+  height: 3px; background: rgba(255,255,255,0.07); border-radius: 4px; overflow: hidden;
+}
+.progress-fill {
+  height: 100%; width: 0%;
+  background: linear-gradient(90deg, var(--accent), var(--accent2));
+  border-radius: 4px; transition: width 0.28s ease;
+}
+
+/* ── Buttons ── */
+.btn {
+  padding: 12px 20px; border: none; border-radius: var(--radius-sm);
+  font-family: 'Syne', sans-serif; font-size: 0.82rem; font-weight: 800;
+  letter-spacing: 0.04em; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 8px;
+  transition: opacity 0.2s, transform 0.15s, box-shadow 0.2s;
+  white-space: nowrap; position: relative; overflow: hidden;
+}
+.btn::before {
+  content: ''; position: absolute; inset: 0;
+  background: rgba(255,255,255,0.14); opacity: 0;
+  transition: opacity 0.2s;
+}
+.btn:hover:not(:disabled)::before { opacity: 1; }
+.btn:hover:not(:disabled) { transform: translateY(-1px); }
+.btn:active:not(:disabled) { transform: translateY(0); }
+.btn:disabled { opacity: 0.25; cursor: not-allowed; }
+.btn svg { width: 15px; height: 15px; flex-shrink: 0; }
+
+.btn-primary {
+  background: linear-gradient(135deg, var(--accent) 0%, var(--accent2) 100%);
+  color: #000;
+  box-shadow: 0 4px 18px rgba(0,229,255,0.2);
+}
+.btn-primary:hover:not(:disabled) { box-shadow: 0 8px 28px rgba(0,229,255,0.35); }
+
+.btn-secondary {
+  background: var(--panel); color: var(--text);
+  border: 1px solid var(--border-hi);
+}
+.btn-secondary:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+
+.btn-full { width: 100%; justify-content: center; font-size: 0.9rem; padding: 15px 28px; }
+
+.divider { height: 1px; background: var(--border); }
+.hidden  { display: none !important; }
+
+/* ── Animations ── */
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(14px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes fadeIn {
+  from { opacity: 0; } to { opacity: 1; }
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.spinning { animation: spin 0.8s linear infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo-row">
+    <div class="logo-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="9"/>
+        <line x1="12" y1="3" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="21"/>
+      </svg>
+    </div>
+    <h1>ArtTag</h1>
+  </div>
+  <p class="tagline">Embed cover artwork into MP3 via ID3v2 &middot; rename &middot; batch export</p>
+</header>
+
+<div class="workspace">
+
+  <!-- Mode Tabs -->
+  <div class="mode-tabs" role="tablist" aria-label="Processing mode">
+    <button class="tab-btn active" id="tab-single" role="tab" aria-selected="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+      Single File
+    </button>
+    <button class="tab-btn" id="tab-batch" role="tab" aria-selected="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+      Batch Mode
+    </button>
+  </div>
+
+  <!-- Drop Zones (shared) -->
+  <div class="drop-row">
+
+    <!-- MP3 zone -->
+    <div class="drop-zone" id="zone-mp3" tabindex="0" aria-label="MP3 file drop zone">
+      <input type="file" accept=".mp3,audio/mpeg" id="input-mp3" aria-label="Select MP3 file" />
+      <div class="dz-icon" id="mp3-dz-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>
+        </svg>
+      </div>
+      <div class="dz-label" id="mp3-dz-label">Drop MP3 here</div>
+      <div class="dz-hint" id="mp3-dz-hint">or click to browse &middot; .mp3 only</div>
+      <div class="dz-status hidden" id="mp3-status"></div>
+    </div>
+
+    <!-- Artwork zone -->
+    <div class="drop-zone" id="zone-img" tabindex="0" aria-label="Artwork drop zone">
+      <input type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" id="input-img" aria-label="Select artwork image" />
+      <img class="art-thumb" id="art-thumb" alt="Artwork preview" />
+      <div class="dz-icon" id="img-dz-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="var(--accent2)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/>
+          <path d="M21 15l-5-5L5 21"/>
+        </svg>
+      </div>
+      <div class="dz-label">Drop artwork here</div>
+      <div class="dz-hint">or click to browse &middot; JPG / PNG</div>
+      <div class="dz-status hidden" id="img-status"></div>
+    </div>
+
+  </div>
+
+  <!-- Status bar -->
+  <div class="status-bar" id="status-bar" aria-live="polite">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12" y2="16"/></svg>
+    <span>Choose a mode above, then load your files.</span>
+  </div>
+
+  <!-- ═══ SINGLE MODE ═══ -->
+  <div id="panel-single">
+    <div class="panel single-preview" id="single-preview">
+      <div class="panel-header">
+        <span class="panel-title">Preview</span>
+        <span class="panel-badge badge-cyan" id="single-badge">Ready</span>
+      </div>
+      <div class="preview-inner">
+        <img class="preview-art" id="preview-art" alt="Cover art" />
+        <div class="preview-meta">
+          <div class="preview-filename" id="preview-filename">—</div>
+          <div class="preview-sub" id="preview-sub">—</div>
+          <div class="rename-row">
+            <span class="rename-label">Save as:</span>
+            <input class="rename-input" type="text" id="single-rename" placeholder="output-filename" spellcheck="false" aria-label="Output filename" />
+            <span class="ext-label">.mp3</span>
+          </div>
+          <audio id="audio-player" controls></audio>
+        </div>
+      </div>
+      <div class="divider"></div>
+      <div style="padding:14px 20px 18px;">
+        <button class="btn btn-primary btn-full" id="btn-single-dl" disabled aria-label="Download MP3 with artwork">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Download MP3 with Artwork
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ BATCH MODE ═══ -->
+  <div id="panel-batch" class="hidden">
+
+    <div class="panel" id="batch-panel">
+      <div class="panel-header">
+        <span class="panel-title">Track Queue</span>
+        <span class="panel-badge badge-muted" id="batch-badge">0 files</span>
+      </div>
+      <div class="batch-empty show" id="batch-empty">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+        <p>No MP3s loaded yet. Drop files into the zone above.</p>
+      </div>
+      <div id="track-list"></div>
+    </div>
+
+    <div class="action-bar" id="batch-action-bar">
+      <div class="progress-wrap">
+        <div class="progress-label" id="progress-label">0 of 0 processed</div>
+        <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
+      </div>
+      <button class="btn btn-secondary" id="btn-clear-all">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M9 6V4h6v2"/></svg>
+        Clear All
+      </button>
+      <button class="btn btn-primary" id="btn-zip" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        Download All as ZIP
+      </button>
+    </div>
+
+  </div>
+
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ─── Shared artwork state ─────────────────────────── */
+  const art = { buffer: null, mime: null, dataURL: null, name: null };
+
+  /* ─── Single mode state ────────────────────────────── */
+  const single = { buffer: null, name: null };
+
+  /* ─── Batch mode state ─────────────────────────────── */
+  let tracks = [];
+  let nextId = 0;
+
+  /* ─── Mode ─────────────────────────────────────────── */
+  let mode = 'single';
+
+  /* ─── DOM ──────────────────────────────────────────── */
+  const $ = id => document.getElementById(id);
+
+  const tabSingle     = $('tab-single');
+  const tabBatch      = $('tab-batch');
+  const panelSingle   = $('panel-single');
+  const panelBatch    = $('panel-batch');
+
+  const zoneMp3       = $('zone-mp3');
+  const zoneImg       = $('zone-img');
+  const inputMp3      = $('input-mp3');
+  const inputImg      = $('input-img');
+  const mp3DzLabel    = $('mp3-dz-label');
+  const mp3DzHint     = $('mp3-dz-hint');
+  const mp3Status     = $('mp3-status');
+  const imgStatus     = $('img-status');
+  const artThumb      = $('art-thumb');
+  const imgDzIcon     = $('img-dz-icon');
+  const statusBar     = $('status-bar');
+
+  const singlePreview = $('single-preview');
+  const previewArt    = $('preview-art');
+  const previewFname  = $('preview-filename');
+  const previewSub    = $('preview-sub');
+  const singleRename  = $('single-rename');
+  const audioPlayer   = $('audio-player');
+  const btnSingleDl   = $('btn-single-dl');
+  const singleBadge   = $('single-badge');
+
+  const batchEmpty    = $('batch-empty');
+  const trackList     = $('track-list');
+  const batchBadge    = $('batch-badge');
+  const progressLabel = $('progress-label');
+  const progressFill  = $('progress-fill');
+  const btnClearAll   = $('btn-clear-all');
+  const btnZip        = $('btn-zip');
+
+  /* ─── Utility ──────────────────────────────────────── */
+  function fmtBytes(b) {
+    if (b < 1024)    return b + ' B';
+    if (b < 1048576) return (b / 1024).toFixed(1) + ' KB';
+    return (b / 1048576).toFixed(2) + ' MB';
+  }
+
+  function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+  function sanitize(s) {
+    return (s || '').replace(/[\\/:*?"<>|]/g, '_').trim() || 'output';
+  }
+
+  function setStatus(msg, type) {
+    statusBar.className = 'status-bar' + (type ? ' ' + type : '');
+    const paths = {
+      ok:   '<circle cx="12" cy="12" r="10"/><polyline points="9 12 11 14 15 10"/>',
+      err:  '<circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/>',
+      info: '<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12" y2="16"/>',
+      warn: '<path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/>',
+    };
+    const p = paths[type] || paths.info;
+    statusBar.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${p}</svg><span>${msg}</span>`;
+  }
+
+  function setZoneStatus(el, zone, msg, type) {
+    el.className = 'dz-status ' + type;
+    el.innerHTML = `<span class="status-dot"></span>${msg}`;
+    zone.classList.remove('loaded', 'error-state');
+    if (type === 'ok')  zone.classList.add('loaded');
+    if (type === 'err') zone.classList.add('error-state');
+  }
+
+  function readBuffer(file) {
+    return new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload  = e => res(e.target.result);
+      r.onerror = () => rej(new Error('Read error'));
+      r.readAsArrayBuffer(file);
+    });
+  }
+
+  function readDataURL(file) {
+    return new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload  = e => res(e.target.result);
+      r.onerror = () => rej(new Error('Read error'));
+      r.readAsDataURL(file);
+    });
+  }
+
+  function embedArt(mp3Buf, imgBuf) {
+    const writer = new ID3Writer(mp3Buf.slice(0));
+    writer.setFrame('APIC', { type: 3, data: imgBuf, description: 'Cover', useUnicodeEncoding: false });
+    writer.addTag();
+    return writer.getBlob();
+  }
+
+  function triggerDownload(blob, name) {
+    const url = URL.createObjectURL(blob);
+    const a = Object.assign(document.createElement('a'), { href: url, download: name });
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 15000);
+  }
+
+  function isMp3(f) {
+    return f.type === 'audio/mpeg' || f.name.toLowerCase().endsWith('.mp3');
+  }
+
+  /* ─── Mode switching ───────────────────────────────── */
+  function switchMode(m) {
+    mode = m;
+    const isSingle = m === 'single';
+
+    tabSingle.classList.toggle('active', isSingle);
+    tabSingle.setAttribute('aria-selected', String(isSingle));
+    tabBatch.classList.toggle('active', !isSingle);
+    tabBatch.setAttribute('aria-selected', String(!isSingle));
+    panelSingle.classList.toggle('hidden', !isSingle);
+    panelBatch.classList.toggle('hidden', isSingle);
+
+    if (isSingle) {
+      inputMp3.removeAttribute('multiple');
+      mp3DzLabel.textContent = 'Drop MP3 here';
+      mp3DzHint.textContent  = 'or click to browse \u00b7 .mp3 only';
+    } else {
+      inputMp3.setAttribute('multiple', '');
+      mp3DzLabel.textContent = 'Drop MP3 files here';
+      mp3DzHint.textContent  = 'or click to browse \u00b7 multiple files OK';
+    }
+
+    setStatus(
+      isSingle
+        ? 'Load one MP3 and artwork, rename if needed, then download.'
+        : 'Drop multiple MP3s \u2014 one shared artwork is applied to all.',
+      ''
+    );
+
+    // reset mp3 zone visual
+    zoneMp3.classList.remove('loaded', 'error-state');
+    mp3Status.className = 'dz-status hidden';
+    mp3Status.textContent = '';
+    inputMp3.value = '';
+  }
+
+  tabSingle.addEventListener('click', () => switchMode('single'));
+  tabBatch.addEventListener('click',  () => switchMode('batch'));
+
+  /* ─── Artwork (shared) ─────────────────────────────── */
+  async function handleArtwork(file) {
+    if (!file) return;
+    if (!['image/jpeg','image/png','image/jpg'].includes(file.type)) {
+      setZoneStatus(imgStatus, zoneImg, 'Only JPG / PNG accepted', 'err');
+      setStatus('Please choose a JPG or PNG image.', 'err');
+      return;
+    }
+    setStatus('Reading artwork\u2026', 'info');
+    try {
+      const [buf, url] = await Promise.all([readBuffer(file), readDataURL(file)]);
+      art.buffer  = buf;
+      art.mime    = file.type === 'image/jpg' ? 'image/jpeg' : file.type;
+      art.dataURL = url;
+      art.name    = file.name;
+
+      artThumb.src = url;
+      artThumb.style.display = 'block';
+      imgDzIcon.style.display = 'none';
+      setZoneStatus(imgStatus, zoneImg, file.name + ' \u00b7 ' + fmtBytes(file.size), 'ok');
+
+      if (mode === 'single') refreshSingle();
+      else refreshBatch();
+    } catch(e) {
+      setZoneStatus(imgStatus, zoneImg, 'Failed to read image', 'err');
+      setStatus('Error: ' + e.message, 'err');
+    }
+  }
+
+  /* ─── Single mode ──────────────────────────────────── */
+  async function handleSingleMp3(file) {
+    if (!file) return;
+    if (!isMp3(file)) {
+      setZoneStatus(mp3Status, zoneMp3, 'Not a valid MP3', 'err');
+      setStatus('That file doesn\'t appear to be an MP3.', 'err');
+      return;
+    }
+    setStatus('Reading MP3\u2026', 'info');
+    try {
+      single.buffer = await readBuffer(file);
+      single.name   = file.name;
+      setZoneStatus(mp3Status, zoneMp3, file.name + ' \u00b7 ' + fmtBytes(file.size), 'ok');
+      refreshSingle();
+    } catch(e) {
+      setZoneStatus(mp3Status, zoneMp3, 'Failed to read MP3', 'err');
+      setStatus('Error: ' + e.message, 'err');
+    }
+  }
+
+  function refreshSingle() {
+    const ready = !!(single.buffer && art.buffer);
+    singlePreview.style.display = ready ? 'block' : 'none';
+    btnSingleDl.disabled = !ready;
+
+    if (ready) {
+      previewArt.src = art.dataURL;
+      previewFname.textContent = single.name;
+      previewSub.textContent = fmtBytes(single.buffer.byteLength) + ' \u00b7 artwork: ' + art.name;
+      if (!singleRename.dataset.dirty) singleRename.value = single.name.replace(/\.mp3$/i, '');
+      const blob = new Blob([single.buffer], { type: 'audio/mpeg' });
+      audioPlayer.src = URL.createObjectURL(blob);
+      singleBadge.className = 'panel-badge badge-green';
+      singleBadge.textContent = 'Ready';
+      setStatus('Both files loaded \u2014 rename if needed, then download!', 'ok');
+    } else if (single.buffer || art.buffer) {
+      setStatus(single.buffer ? 'MP3 loaded \u2014 now add artwork.' : 'Artwork loaded \u2014 now add an MP3.', 'info');
+    }
+  }
+
+  singleRename.addEventListener('input', () => { singleRename.dataset.dirty = '1'; });
+
+  btnSingleDl.addEventListener('click', () => {
+    if (!single.buffer || !art.buffer) return;
+    btnSingleDl.disabled = true;
+    btnSingleDl.innerHTML = spinIcon() + ' Embedding\u2026';
+    setStatus('Writing ID3v2 APIC tag\u2026', 'info');
+    setTimeout(() => {
+      try {
+        const blob = embedArt(single.buffer, art.buffer);
+        const name = sanitize(singleRename.value || single.name.replace(/\.mp3$/i, '')) + '.mp3';
+        triggerDownload(blob, name);
+        setStatus('\u2713 Downloaded \u201c' + name + '\u201d with artwork embedded.', 'ok');
+        singleBadge.className = 'panel-badge badge-green';
+        singleBadge.textContent = 'Exported';
+      } catch(e) {
+        setStatus('Embed error: ' + e.message, 'err');
+      }
+      btnSingleDl.disabled = false;
+      btnSingleDl.innerHTML = dlIcon() + ' Download MP3 with Artwork';
+    }, 80);
+  });
+
+  /* ─── Batch mode ───────────────────────────────────── */
+  async function handleBatchMp3s(files) {
+    const valid = Array.from(files).filter(isMp3);
+    const skipped = files.length - valid.length;
+    if (!valid.length) {
+      setStatus('No valid MP3 files in that selection.', 'err');
+      return;
+    }
+    setStatus('Reading ' + valid.length + ' file' + (valid.length > 1 ? 's' : '') + '\u2026', 'info');
+
+    for (const f of valid) {
+      try {
+        const buf = await readBuffer(f);
+        addTrack(f, buf);
+      } catch(e) { /* skip unreadable */ }
+    }
+
+    const total = tracks.length;
+    setZoneStatus(mp3Status, zoneMp3, total + ' MP3' + (total !== 1 ? 's' : '') + ' queued', 'ok');
+
+    let msg = valid.length + ' file' + (valid.length > 1 ? 's' : '') + ' added.';
+    if (skipped) msg += ' (' + skipped + ' non-MP3 skipped)';
+    if (!art.buffer) msg += ' Now add artwork.';
+    setStatus(msg, art.buffer ? 'ok' : 'info');
+    refreshBatch();
+  }
+
+  function addTrack(file, buffer) {
+    const id = nextId++;
+    const baseName = file.name.replace(/\.mp3$/i, '');
+
+    // Build DOM row
+    const row = document.createElement('div');
+    row.className = 'track-item';
+    row.dataset.id = id;
+
+    // Number
+    const numEl = document.createElement('div');
+    numEl.className = 'track-num';
+    numEl.textContent = String(tracks.length + 1).padStart(2, '0');
+
+    // Info
+    const infoEl = document.createElement('div');
+    infoEl.className = 'track-info';
+
+    const renameRow = document.createElement('div');
+    renameRow.className = 'track-rename-row';
+
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.className = 'track-rename-input';
+    inp.value = baseName;
+    inp.spellcheck = false;
+    inp.setAttribute('aria-label', 'Filename for ' + file.name);
+
+    const extEl = document.createElement('span');
+    extEl.className = 'track-ext';
+    extEl.textContent = '.mp3';
+
+    renameRow.appendChild(inp);
+    renameRow.appendChild(extEl);
+
+    const origEl = document.createElement('div');
+    origEl.className = 'track-orig';
+    origEl.textContent = 'original: ' + file.name + ' \u00b7 ' + fmtBytes(file.size);
+
+    infoEl.appendChild(renameRow);
+    infoEl.appendChild(origEl);
+
+    // Status pill
+    const pill = document.createElement('div');
+    pill.className = 'track-status-pill pill-pending';
+    pill.textContent = 'Pending';
+
+    // Actions
+    const actions = document.createElement('div');
+    actions.className = 'track-actions';
+
+    const dlBtn = document.createElement('button');
+    dlBtn.className = 'icon-btn';
+    dlBtn.title = 'Download this track with artwork';
+    dlBtn.setAttribute('aria-label', 'Download ' + file.name);
+    dlBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`;
+
+    const rmBtn = document.createElement('button');
+    rmBtn.className = 'icon-btn remove';
+    rmBtn.title = 'Remove from queue';
+    rmBtn.setAttribute('aria-label', 'Remove ' + file.name);
+    rmBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
+
+    actions.appendChild(dlBtn);
+    actions.appendChild(rmBtn);
+
+    row.appendChild(numEl);
+    row.appendChild(infoEl);
+    row.appendChild(pill);
+    row.appendChild(actions);
+
+    const track = { id, file, buffer, name: file.name, status: 'pending', el: row, inp, pill, dlBtn };
+    tracks.push(track);
+    trackList.appendChild(row);
+
+    dlBtn.addEventListener('click', () => downloadTrack(track));
+    rmBtn.addEventListener('click', () => removeTrack(id));
+  }
+
+  function removeTrack(id) {
+    const idx = tracks.findIndex(t => t.id === id);
+    if (idx === -1) return;
+    tracks[idx].el.remove();
+    tracks.splice(idx, 1);
+    // re-number
+    tracks.forEach((t, i) => {
+      t.el.querySelector('.track-num').textContent = String(i + 1).padStart(2, '0');
+    });
+    refreshBatch();
+    if (tracks.length === 0) {
+      mp3Status.className = 'dz-status hidden';
+      zoneMp3.classList.remove('loaded', 'error-state');
+      setStatus('Queue cleared. Drop more MP3s to continue.', '');
+    } else {
+      setZoneStatus(mp3Status, zoneMp3, tracks.length + ' MP3' + (tracks.length !== 1 ? 's' : '') + ' queued', 'ok');
+    }
+  }
+
+  function setTrackStatus(track, status) {
+    track.status = status;
+    const MAP = {
+      pending: ['pill-pending', 'Pending'],
+      working: ['pill-working', 'Working\u2026'],
+      done:    ['pill-done',    'Done'],
+      error:   ['pill-error',   'Error'],
+    };
+    const [cls, txt] = MAP[status] || MAP.pending;
+    track.pill.className = 'track-status-pill ' + cls;
+    track.pill.textContent = txt;
+  }
+
+  async function downloadTrack(track) {
+    if (!art.buffer) { setStatus('Add artwork first.', 'warn'); return; }
+    track.dlBtn.disabled = true;
+    track.dlBtn.innerHTML = miniSpinIcon();
+    setTrackStatus(track, 'working');
+    await sleep(30);
+    try {
+      const blob = embedArt(track.buffer, art.buffer);
+      const name = sanitize(track.inp.value || track.name.replace(/\.mp3$/i, '')) + '.mp3';
+      triggerDownload(blob, name);
+      setTrackStatus(track, 'done');
+      track.dlBtn.className = 'icon-btn done-state';
+      track.dlBtn.innerHTML = checkIcon();
+      setStatus('\u2713 \u201c' + name + '\u201d downloaded.', 'ok');
+    } catch(e) {
+      setTrackStatus(track, 'error');
+      track.dlBtn.disabled = false;
+      track.dlBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`;
+      setStatus('Error: ' + e.message, 'err');
+    }
+    updateProgress();
+  }
+
+  btnZip.addEventListener('click', async () => {
+    if (!art.buffer || !tracks.length) return;
+    btnZip.disabled = true;
+    btnZip.innerHTML = spinIcon('style="width:15px;height:15px"') + ' Building ZIP\u2026';
+    setStatus('Embedding artwork into ' + tracks.length + ' file' + (tracks.length > 1 ? 's' : '') + '\u2026', 'info');
+
+    const zip = new JSZip();
+    let done = 0;
+
+    for (const track of tracks) {
+      setTrackStatus(track, 'working');
+      await sleep(20);
+      try {
+        const blob = embedArt(track.buffer, art.buffer);
+        const name = sanitize(track.inp.value || track.name.replace(/\.mp3$/i, '')) + '.mp3';
+        const ab = await blob.arrayBuffer();
+        zip.file(name, ab);
+        setTrackStatus(track, 'done');
+        track.dlBtn.className = 'icon-btn done-state';
+        track.dlBtn.innerHTML = checkIcon();
+      } catch(e) {
+        setTrackStatus(track, 'error');
+      }
+      done++;
+      updateProgress(done, tracks.length);
+    }
+
+    try {
+      const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
+      const ts = new Date().toISOString().slice(0, 10);
+      triggerDownload(zipBlob, 'ArtTag_batch_' + ts + '.zip');
+      setStatus('\u2713 ZIP with ' + done + ' file' + (done > 1 ? 's' : '') + ' downloaded!', 'ok');
+    } catch(e) {
+      setStatus('ZIP error: ' + e.message, 'err');
+    }
+
+    btnZip.disabled = false;
+    btnZip.innerHTML = dlIcon('style="width:15px;height:15px"') + ' Download All as ZIP';
+    refreshBatch();
+  });
+
+  btnClearAll.addEventListener('click', () => {
+    tracks.forEach(t => t.el.remove());
+    tracks = [];
+    refreshBatch();
+    mp3Status.className = 'dz-status hidden';
+    zoneMp3.classList.remove('loaded', 'error-state');
+    inputMp3.value = '';
+    setStatus('Queue cleared.', '');
+  });
+
+  function refreshBatch() {
+    const n = tracks.length;
+    batchBadge.textContent = n + ' file' + (n !== 1 ? 's' : '');
+    batchEmpty.classList.toggle('show', n === 0);
+    btnZip.disabled = !(n > 0 && art.buffer);
+    updateProgress();
+  }
+
+  function updateProgress(done, total) {
+    if (done === undefined) {
+      done  = tracks.filter(t => t.status === 'done').length;
+      total = tracks.length;
+    }
+    progressLabel.textContent = done + ' of ' + total + ' processed';
+    progressFill.style.width = total > 0 ? (done / total * 100) + '%' : '0%';
+  }
+
+  /* ─── File inputs ──────────────────────────────────── */
+  inputMp3.addEventListener('change', e => {
+    if (!e.target.files.length) return;
+    if (mode === 'single') handleSingleMp3(e.target.files[0]);
+    else handleBatchMp3s(e.target.files);
+    e.target.value = '';
+  });
+
+  inputImg.addEventListener('change', e => {
+    if (e.target.files[0]) handleArtwork(e.target.files[0]);
+    e.target.value = '';
+  });
+
+  /* ─── Drag & Drop ──────────────────────────────────── */
+  function dnd(zone, onFiles) {
+    zone.addEventListener('dragenter', e => { e.preventDefault(); zone.classList.add('drag-over'); });
+    zone.addEventListener('dragover',  e => { e.preventDefault(); zone.classList.add('drag-over'); });
+    zone.addEventListener('dragleave', e => {
+      if (!zone.contains(e.relatedTarget)) zone.classList.remove('drag-over');
+    });
+    zone.addEventListener('drop', e => {
+      e.preventDefault(); zone.classList.remove('drag-over');
+      onFiles(e.dataTransfer.files);
+    });
+    zone.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault(); zone.querySelector('input[type="file"]').click();
+      }
+    });
+  }
+
+  dnd(zoneMp3, files => {
+    if (mode === 'single') handleSingleMp3(files[0]);
+    else handleBatchMp3s(files);
+  });
+  dnd(zoneImg, files => handleArtwork(files[0]));
+
+  /* ─── Icon helpers ─────────────────────────────────── */
+  function spinIcon(extra='') {
+    return `<svg class="spinning" ${extra} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 11-2.12-9.36L23 10"/></svg>`;
+  }
+  function miniSpinIcon() {
+    return `<svg class="spinning" style="width:13px;height:13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 11-2.12-9.36L23 10"/></svg>`;
+  }
+  function dlIcon(extra='') {
+    return `<svg ${extra} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`;
+  }
+  function checkIcon() {
+    return `<svg style="width:13px;height:13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
+  }
+
+  /* ─── Init ─────────────────────────────────────────── */
+  setStatus('Choose a mode above, then load your files.', '');
+
+})();
+</script>
+</body>
+</html>
